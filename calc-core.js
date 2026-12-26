@@ -8,6 +8,13 @@
  *    2026.12.22 공포 법률 제22152호 → 2027.1.1 사용분)
  *  - 부모급여·아동수당·육아휴직급여·자녀세액공제: 보건복지부 2026 안내, 고용보험법 시행령 §95·§95의3,
  *    소득세법 §59조의2 (2026.4.21 개정 법률 제21548호)
+ *  - 퇴직금·퇴직소득세·IRP: 근로자퇴직급여보장법 §8, 근로기준법 §2, 소득세법 §48·§55·§129(2025.12.23 개정
+ *    법률 제21221호 → 2026.7.1 시행, 연금수령연차 21년차~ 50%), 2026.12.22 공포 법률 제22151호(공제표·세율 동일)
+ *  - 실업급여(구직급여): 고용보험법 §45·§46·§50, 시행령 §68(대통령령 제35934호 → 2026년 상한 68,100원),
+ *    최저임금 고시 제2025-47호(2026년 10,320원)·제2026-60호(2027년 10,700원)
+ *  - 건강보험 피부양자·지역가입자·임의계속가입: 국민건강보험법 §110, 시행령 §44·별표4(2026.1.1 시행
+ *    대통령령 제35931호 → 보험료율 7.19%·재산점수당 211.5원), 2026.9.8 건정심(2027년 7.19% 동결),
+ *    2026.12.22 국무회의(2027년 장기요양보험료율 0.9994%, 건보료 대비 13.90%)
  *
  * 모든 입력값은 브라우저 안에서만 계산되며 외부로 전송·저장되지 않습니다.
  */
@@ -425,6 +432,366 @@
     };
   }
 
+  /* =========================================================
+   * 4. 퇴직금 · 퇴직소득세 · IRP 연금수령 비교
+   * ========================================================= */
+
+  /* 기본세율(소득세법 §55①, 2023년 귀속~2027년 귀속 동일) — 과세표준 × 세율 − 누진공제 */
+  var INCOME_TAX_BRACKETS = [
+    { upTo: 14000000, rate: 0.06, deduct: 0 },
+    { upTo: 50000000, rate: 0.15, deduct: 1260000 },
+    { upTo: 88000000, rate: 0.24, deduct: 5760000 },
+    { upTo: 150000000, rate: 0.35, deduct: 15440000 },
+    { upTo: 300000000, rate: 0.38, deduct: 19940000 },
+    { upTo: 500000000, rate: 0.40, deduct: 25940000 },
+    { upTo: 1000000000, rate: 0.42, deduct: 35940000 },
+    { upTo: Infinity, rate: 0.45, deduct: 65940000 }
+  ];
+
+  function incomeTaxByBracket(base) {
+    if (base <= 0) { return 0; }
+    for (var i = 0; i < INCOME_TAX_BRACKETS.length; i++) {
+      var b = INCOME_TAX_BRACKETS[i];
+      if (base <= b.upTo) { return Math.max(0, base * b.rate - b.deduct); }
+    }
+    return 0;
+  }
+
+  var SEVERANCE = {
+    hoursPerMonth: 209,        // 주 40시간제 월 통상임금 산정 기준시간(주휴 8시간 포함)
+    localTaxRate: 0.10,        // 지방세법 §92④ — 퇴직소득세의 10%
+    /* IRP·연금계좌 연금수령 시 부과율 (소득세법 §129①5호의3, 2025.12.23 개정 → 2026.1.1 연금수령분부터) */
+    irpTiers: [
+      { key: 't1', label: '연금 1~10년차', pay: 0.70, cut: 0.30 },
+      { key: 't2', label: '연금 11~20년차', pay: 0.60, cut: 0.40 },
+      { key: 't3', label: '연금 21년차~', pay: 0.50, cut: 0.50 }
+    ]
+  };
+
+  /* 근속연수공제 (소득세법 §48①1호) */
+  function serviceYearDeduction(years) {
+    if (years <= 5) { return 1000000 * years; }
+    if (years <= 10) { return 5000000 + 2000000 * (years - 5); }
+    if (years <= 20) { return 15000000 + 2500000 * (years - 10); }
+    return 40000000 + 3000000 * (years - 20);
+  }
+
+  /* 환산급여공제 (소득세법 §48①2호) */
+  function convertedSalaryDeduction(converted) {
+    if (converted <= 0) { return 0; }
+    if (converted <= 8000000) { return converted; }
+    if (converted <= 70000000) { return 8000000 + (converted - 8000000) * 0.60; }
+    if (converted <= 100000000) { return 45200000 + (converted - 70000000) * 0.55; }
+    if (converted <= 300000000) { return 61700000 + (converted - 100000000) * 0.45; }
+    return 151700000 + (converted - 300000000) * 0.35;
+  }
+
+  function calcSeverance(input) {
+    input = input || {};
+    var wages3m = Math.max(0, toNum(input.wages3m));
+    var days3m = toNum(input.days3m) > 0 ? toNum(input.days3m) : 92;
+    var serviceDays = Math.max(0, Math.floor(toNum(input.serviceDays)));
+    var monthlyOrdinary = Math.max(0, toNum(input.monthlyOrdinaryWage));
+
+    /* 1일 평균임금 = 3개월 임금총액 ÷ 3개월 총일수 / 1일 통상임금 = 월 통상임금 ÷ 209 × 8 */
+    var avgDaily = wages3m / days3m;
+    var ordinaryDaily = monthlyOrdinary > 0 ? monthlyOrdinary / SEVERANCE.hoursPerMonth * 8 : 0;
+    var useOrdinary = ordinaryDaily > avgDaily;
+    var appliedDaily = useOrdinary ? ordinaryDaily : avgDaily;
+    var basis = monthlyOrdinary <= 0 ? 'average-only' : (useOrdinary ? 'ordinary' : 'average');
+
+    var severance = Math.round(appliedDaily * 30 * serviceDays / 365);
+    /* 근속연수: 1년 미만 기간이 있으면 1년으로 본다(소득세법 §48①) */
+    var years = Math.max(1, Math.ceil(serviceDays / 365 - 1e-9));
+    var eligible = serviceDays >= 365;
+
+    var serviceDeduction = Math.min(severance, serviceYearDeduction(years));
+    var rest = Math.max(0, severance - serviceDeduction);
+    var converted = rest * 12 / years;
+    var convertedDeduction = convertedSalaryDeduction(converted);
+    var taxBase = Math.max(0, converted - convertedDeduction);
+    var convertedTax = incomeTaxByBracket(taxBase);
+    var incomeTax = Math.floor(convertedTax * years / 12);
+    var localTax = Math.floor(incomeTax * SEVERANCE.localTaxRate);
+    var totalTax = incomeTax + localTax;
+
+    var irp = [];
+    var picked = null;
+    for (var i = 0; i < SEVERANCE.irpTiers.length; i++) {
+      var t = SEVERANCE.irpTiers[i];
+      var tierIncome = Math.floor(incomeTax * t.pay);
+      var tierLocal = Math.floor(tierIncome * SEVERANCE.localTaxRate);
+      var tierTax = tierIncome + tierLocal;
+      var item = {
+        key: t.key,
+        label: t.label,
+        payRate: t.pay,
+        cutRate: t.cut,
+        incomeTax: tierIncome,
+        localTax: tierLocal,
+        tax: tierTax,
+        saved: totalTax - tierTax,
+        afterTax: severance - tierTax
+      };
+      irp.push(item);
+      if (t.key === input.irpTier) { picked = item; }
+    }
+    if (!picked) { picked = irp[0]; }
+
+    return {
+      wages3m: wages3m,
+      days3m: days3m,
+      serviceDays: serviceDays,
+      monthlyOrdinaryWage: monthlyOrdinary,
+      avgDaily: avgDaily,
+      ordinaryDaily: ordinaryDaily,
+      appliedDaily: appliedDaily,
+      basis: basis,
+      useOrdinary: useOrdinary,
+      eligible: eligible,
+      severance: severance,
+      serviceYears: years,
+      serviceDeduction: serviceDeduction,
+      rest: rest,
+      converted: converted,
+      convertedDeduction: convertedDeduction,
+      taxBase: taxBase,
+      convertedTax: convertedTax,
+      incomeTax: incomeTax,
+      localTax: localTax,
+      totalTax: totalTax,
+      afterTax: severance - totalTax,
+      effectiveRate: severance > 0 ? totalTax / severance : 0,
+      taxFreeSeverance: Math.round(serviceYearDeduction(years) + 8000000 * years / 12),
+      irp: irp,
+      irpTier: picked.key,
+      irpPicked: picked
+    };
+  }
+
+  /* =========================================================
+   * 5. 실업급여(구직급여) — 2026 / 2027년 이직 기준
+   * ========================================================= */
+
+  var UNEMPLOYMENT = {
+    2026: {
+      year: 2026,
+      minWage: 10320,           // 고용노동부고시 제2025-47호 (2026.1.1~12.31)
+      baseCap: 113500,          // 시행령 §68 (대통령령 제35934호, 2025.12.23 개정 → 2026.1.1)
+      capDaily: 68100,          // 기초일액 상한 113,500원 × 60%
+      reformBaseCap: 113500,
+      reformCapDaily: 68100
+    },
+    2027: {
+      year: 2027,
+      minWage: 10700,           // 고용노동부고시 제2026-60호 (2026.8.5)
+      baseCap: 113500,          // 현행 시행령(공포된 규정)
+      capDaily: 68100,
+      reformBaseCap: 117614.4,  // 개정안: 최저임금 × 8시간 × 1.374 (2026.9.22 입법예고, 공포 전)
+      reformCapDaily: 70568
+    }
+  };
+
+  /* 소정급여일수 (고용보험법 §50·별표1, 2019.10.1 이후 이직자) */
+  var UNEMPLOYMENT_DAYS = {
+    lt1: { under50: 120, senior: 120, label: '1년 미만' },
+    '1to3': { under50: 150, senior: 180, label: '1년 이상 ~ 3년 미만' },
+    '3to5': { under50: 180, senior: 210, label: '3년 이상 ~ 5년 미만' },
+    '5to10': { under50: 210, senior: 240, label: '5년 이상 ~ 10년 미만' },
+    gte10: { under50: 240, senior: 270, label: '10년 이상' }
+  };
+
+  function calcUnemployment(input) {
+    input = input || {};
+    var year = toNum(input.year) === 2027 ? 2027 : 2026;
+    var rules = UNEMPLOYMENT[year];
+    var applyReform = year === 2027 && !!input.applyReform2027;
+    var baseCap = applyReform ? rules.reformBaseCap : rules.baseCap;
+    var capDaily = applyReform ? rules.reformCapDaily : rules.capDaily;
+
+    var hours = toNum(input.dailyHours);
+    if (!(hours > 0)) { hours = 8; }
+    hours = clamp(hours, 1, 8);
+
+    /* 하한액 = 이직일 당시 최저임금 × 1일 소정근로시간 × 80% (고용보험법 §45④·§46①2호) */
+    var floorDaily = Math.floor(rules.minWage * hours * 0.8 + 1e-9);
+    var monthlyWage = Math.max(0, toNum(input.monthlyWage));
+    var baseDaily = monthlyWage / 30;
+    var cappedBase = Math.min(baseDaily, baseCap);
+    var sixty = cappedBase * 0.6;
+    /* 60% 금액이 최저구직급여일액보다 낮으면 최저구직급여일액을 지급(§46②) */
+    var dailyBenefit = Math.floor(Math.max(sixty, floorDaily) + 1e-9);
+
+    var applied;
+    if (sixty <= floorDaily) { applied = 'floor'; }
+    else if (baseDaily >= baseCap) { applied = 'cap'; }
+    else { applied = 'rate'; }
+
+    var tierKey = UNEMPLOYMENT_DAYS[input.insuredYears] ? input.insuredYears : '3to5';
+    var tier = UNEMPLOYMENT_DAYS[tierKey];
+    var senior = input.age === 'over50' || !!input.disabled;
+    var days = senior ? tier.senior : tier.under50;
+
+    return {
+      year: year,
+      minWage: rules.minWage,
+      hours: hours,
+      floorDaily: floorDaily,
+      baseCap: baseCap,
+      capDaily: capDaily,
+      applyReform: applyReform,
+      monthlyWage: monthlyWage,
+      baseDaily: baseDaily,
+      cappedBase: cappedBase,
+      sixty: sixty,
+      dailyBenefit: dailyBenefit,
+      applied: applied,
+      tierKey: tierKey,
+      tierLabel: tier.label,
+      senior: senior,
+      days: days,
+      total: dailyBenefit * days,
+      monthly: dailyBenefit * 30
+    };
+  }
+
+  /* =========================================================
+   * 6. 건강보험 피부양자 · 지역가입자 · 임의계속가입
+   * ========================================================= */
+
+  var HEALTH = {
+    2026: {
+      year: 2026,
+      rate: 0.0719,          // 시행령 §44 (대통령령 제35931호, 2026.1.1 시행) — 직장·지역 동일
+      ltcRate: 0.009448,     // 2026년 장기요양보험료율(소득 대비)
+      ltcOnHealth: 0.1314,   // 건강보험료 대비 13.14%
+      pointValue: 211.5,     // 지역가입자 재산보험료 부과점수당 금액
+      minPremium: 20160,     // 월별 보험료 하한(고시)
+      maxPremium: 4591740    // 월별 보험료 상한(고시)
+    },
+    2027: {
+      year: 2027,
+      rate: 0.0719,          // 2026.9.8 건강보험정책심의위원회 — 동결
+      ltcRate: 0.009994,     // 2026.10.30 장기요양위원회 → 2026.12.22 국무회의 의결
+      ltcOnHealth: 0.1390,   // 건강보험료 대비 13.90%
+      pointValue: 211.5,     // 동결
+      minPremium: 20160,     // 2026년 고시 금액 준용(2027년 고시 확인 필요)
+      maxPremium: 4591740
+    }
+  };
+
+  /* 피부양자 자격 소득·재산 요건 (국민건강보험법 시행규칙 별표1의2) */
+  var DEPENDENT_RULES = {
+    incomeMax: 20000000,          // 모든 소득 합산 연 2,000만원 이하
+    propertyBasic: 540000000,     // 재산세 과세표준 5.4억원 이하
+    propertyMax: 900000000,       // 9억원 초과 시 소득과 무관 탈락
+    propertyIncomeMax: 10000000,  // 5.4억~9억 구간은 연소득 1,000만원 이하
+    propertyDeduction: 100000000  // 지역가입자 재산 점수 산정 시 기본공제 1억원
+  };
+
+  /* 재산등급별 점수 (국민건강보험법 시행령 별표4, 60등급) — [재산금액 상한(만원), 점수] */
+  var PROPERTY_GRADES = [
+    [450, 22], [900, 44], [1350, 66], [1800, 97], [2250, 122], [2700, 146],
+    [3150, 171], [3600, 195], [4050, 219], [4500, 244], [5020, 268], [5590, 294],
+    [6220, 320], [6930, 344], [7710, 365], [8590, 386], [9570, 412], [10700, 439],
+    [11900, 465], [13300, 490], [14800, 516], [16400, 535], [18300, 559], [20400, 586],
+    [22700, 611], [25300, 637], [28100, 659], [31300, 681], [34900, 706], [38800, 731],
+    [43200, 757], [48100, 785], [53600, 812], [59700, 841], [66500, 881], [74000, 921],
+    [82400, 961], [91800, 1001], [103000, 1041], [114000, 1091], [127000, 1141],
+    [142000, 1191], [158000, 1241], [176000, 1291], [196000, 1341], [218000, 1391],
+    [242000, 1451], [270000, 1511], [300000, 1571], [330000, 1641], [363000, 1711],
+    [399300, 1781], [439230, 1851], [483153, 1921], [531468, 1991], [584615, 2061],
+    [643077, 2131], [707385, 2201], [778124, 2271], [Infinity, 2341]
+  ];
+
+  function healthPropertyGrade(deductedWon) {
+    if (deductedWon <= 0) { return { grade: 0, points: 0 }; }
+    var manwon = deductedWon / 10000;
+    for (var i = 0; i < PROPERTY_GRADES.length; i++) {
+      if (manwon <= PROPERTY_GRADES[i][0]) {
+        return { grade: i + 1, points: PROPERTY_GRADES[i][1] };
+      }
+    }
+    return { grade: 60, points: 2341 };
+  }
+
+  function floor10(n) { return Math.floor(n / 10) * 10; }
+
+  function calcHealth(input) {
+    input = input || {};
+    var year = toNum(input.year) === 2027 ? 2027 : 2026;
+    var rules = HEALTH[year];
+    var income = Math.max(0, toNum(input.annualIncome));
+    var business = !!input.businessRegistered;
+    var propertyBase = Math.max(0, toNum(input.propertyBase));
+    var monthlyPay = Math.max(0, toNum(input.monthlyPay));
+    var incomeKind = input.incomeKind === 'earned' ? 'earned' : 'business';
+
+    /* 피부양자 자격 판정 */
+    var reasons = [];
+    if (business) { reasons.push('business'); }
+    if (income > DEPENDENT_RULES.incomeMax) { reasons.push('income'); }
+    if (propertyBase > DEPENDENT_RULES.propertyMax) {
+      reasons.push('property');
+    } else if (propertyBase > DEPENDENT_RULES.propertyBasic && income > DEPENDENT_RULES.propertyIncomeMax) {
+      reasons.push('propertyIncome');
+    }
+    var dependent = reasons.length === 0;
+
+    /* 지역가입자 예상 월 보험료: 소득보험료(근로·연금 50% 평가) + 재산보험료(60등급 점수 × 211.5원) */
+    var evalRate = incomeKind === 'earned' ? 0.5 : 1;
+    var incomeMonthly = income * evalRate / 12;
+    var incomePremium = incomeMonthly <= 280000 ? rules.minPremium : incomeMonthly * rules.rate;
+    var propertyDeducted = Math.max(0, propertyBase - DEPENDENT_RULES.propertyDeduction);
+    var pg = healthPropertyGrade(propertyDeducted);
+    var propertyPremium = Math.floor(pg.points * rules.pointValue + 1e-9);
+    var healthPremium = floor10(clamp(incomePremium + propertyPremium, rules.minPremium, rules.maxPremium));
+    var ltcPremium = floor10(healthPremium * rules.ltcOnHealth);
+    var regionMonthly = healthPremium + ltcPremium;
+
+    /* 임의계속가입: 최근 12개월 평균 보수월액 × 보험료율 × 50% 경감(고시 §9) + 장기요양 */
+    var voluntaryHealth = floor10(monthlyPay * rules.rate * 0.5);
+    var voluntaryLtc = floor10(voluntaryHealth * rules.ltcOnHealth);
+    var voluntaryMonthly = voluntaryHealth + voluntaryLtc;
+
+    var savingMonthly = regionMonthly - voluntaryMonthly;
+
+    return {
+      year: year,
+      rate: rules.rate,
+      ltcRate: rules.ltcRate,
+      ltcOnHealth: rules.ltcOnHealth,
+      pointValue: rules.pointValue,
+      minPremium: rules.minPremium,
+      maxPremium: rules.maxPremium,
+      income: income,
+      incomeKind: incomeKind,
+      evalRate: evalRate,
+      businessRegistered: business,
+      propertyBase: propertyBase,
+      dependent: dependent,
+      reasons: reasons,
+      propertyDeducted: propertyDeducted,
+      propertyGrade: pg.grade,
+      propertyPoints: pg.points,
+      incomeMonthly: incomeMonthly,
+      incomePremium: incomePremium,
+      propertyPremium: propertyPremium,
+      healthPremium: healthPremium,
+      ltcPremium: ltcPremium,
+      regionMonthly: regionMonthly,
+      monthlyPay: monthlyPay,
+      voluntaryHealth: voluntaryHealth,
+      voluntaryLtc: voluntaryLtc,
+      voluntaryMonthly: voluntaryMonthly,
+      savingMonthly: savingMonthly,
+      saving3y: savingMonthly * 36,
+      regionTotal36: regionMonthly * 36,
+      voluntaryTotal36: voluntaryMonthly * 36,
+      better: savingMonthly > 0 ? 'voluntary' : 'region'
+    };
+  }
+
   /* ---------- export (browser + Node + Duktape 테스트) ---------- */
 
   var api = {
@@ -433,12 +800,26 @@
     CARD_RULES: CARD_RULES,
     CARD_RATES: CARD_RATES,
     FAMILY: FAMILY,
+    INCOME_TAX_BRACKETS: INCOME_TAX_BRACKETS,
+    SEVERANCE: SEVERANCE,
+    UNEMPLOYMENT: UNEMPLOYMENT,
+    UNEMPLOYMENT_DAYS: UNEMPLOYMENT_DAYS,
+    HEALTH: HEALTH,
+    DEPENDENT_RULES: DEPENDENT_RULES,
+    PROPERTY_GRADES: PROPERTY_GRADES,
     toNum: toNum,
     calcOverseas: calcOverseas,
     calcCard: calcCard,
     calcCardExtra: calcCardExtra,
     leaveMonthly: leaveMonthly,
-    calcFamily: calcFamily
+    calcFamily: calcFamily,
+    incomeTaxByBracket: incomeTaxByBracket,
+    serviceYearDeduction: serviceYearDeduction,
+    convertedSalaryDeduction: convertedSalaryDeduction,
+    calcSeverance: calcSeverance,
+    calcUnemployment: calcUnemployment,
+    healthPropertyGrade: healthPropertyGrade,
+    calcHealth: calcHealth
   };
 
   root.CalcCore = api;

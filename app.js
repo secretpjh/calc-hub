@@ -7,7 +7,7 @@
   'use strict';
 
   var Core = window.CalcCore;
-  var TABS = ['overseas-tax', 'card-ratio', 'family-benefit'];
+  var TABS = ['overseas-tax', 'card-ratio', 'family-benefit', 'severance-pay', 'unemployment', 'health-insurance'];
 
   /* ---------- 공통 헬퍼 ---------- */
 
@@ -854,6 +854,356 @@
     renderFamily();
   }
 
+  /* =========================================================
+   * 계산기 04 · 퇴직금 · 퇴직소득세 · IRP 연금수령 비교
+   * ========================================================= */
+
+  function renderSeverance() {
+    var r = Core.calcSeverance({
+      wages3m: readWon('sevWages3m'),
+      days3m: readWon('sevDays3m'),
+      serviceDays: readWon('sevServiceDays'),
+      monthlyOrdinaryWage: readWon('sevOrdinary'),
+      irpTier: el('sevIrp') ? el('sevIrp').value : 't1'
+    });
+
+    /* 대표 숫자: 법정 퇴직금 */
+    setText('sevSeverance', fmt(r.severance));
+    var basisLabel = r.basis === 'ordinary'
+      ? '통상임금 하한 적용 — 1일 통상임금 ' + won(r.ordinaryDaily) + ' > 1일 평균임금 ' + won(r.avgDaily)
+      : (r.basis === 'average' ? '1일 평균임금 적용 — 통상임금 ' + won(r.ordinaryDaily) + '보다 큼' : '1일 평균임금 적용 — 통상임금 미입력');
+    setText('sevSeveranceSub', '1일 ' + fmt(r.appliedDaily) + '원 × 30일 × ' + fmt(r.serviceDays) + '일 ÷ 365 · ' + basisLabel +
+      (r.eligible ? '' : ' · 계속근로 1년 미만은 법정 퇴직금 지급 대상이 아닙니다'));
+
+    /* 퇴직소득세 · 세후 */
+    setText('sevTax', won(r.totalTax));
+    setText('sevTaxSub', '소득세 ' + won(r.incomeTax) + ' + 지방소득세 ' + won(r.localTax));
+    setText('sevAfterTax', won(r.afterTax));
+
+    /* 타일 */
+    setText('sevAvgDaily', won(r.avgDaily));
+    setText('sevAvgDailySub', '3개월 임금총액 ÷ ' + fmt(r.days3m) + '일');
+    setText('sevOrdinaryDaily', r.monthlyOrdinaryWage > 0 ? won(r.ordinaryDaily) : '—');
+    setText('sevOrdinarySub', r.monthlyOrdinaryWage > 0
+      ? '월 통상임금 ' + won(r.monthlyOrdinaryWage) + ' ÷ 209 × 8'
+      : '월 통상임금을 입력하면 하한과 비교합니다');
+    setText('sevYears', r.serviceYears + '년');
+    setText('sevYearsSub', '재직 ' + fmt(r.serviceDays) + '일 · 1년 미만 올림');
+    setText('sevConverted', won(r.converted));
+    setText('sevConvertedSub', '(퇴직금 − 근속연수공제) × 12 ÷ ' + r.serviceYears + '년');
+
+    /* 실효세율 미터 */
+    setMeter('sevMeterFill', 'sevMeterText', r.effectiveRate * 100, r.effectiveRate >= 0.10 ? 'warn' : '');
+    setText('sevMeterText', (r.effectiveRate * 100).toFixed(2) + '%');
+
+    /* 계산 요약 */
+    setText('sevS1', won(r.serviceDeduction) + ' (' + r.serviceYears + '년)');
+    setText('sevS2', won(r.converted));
+    setText('sevS3', won(r.convertedDeduction));
+    var s4 = el('sevS4');
+    if (s4) {
+      s4.innerHTML = won(r.taxBase) + ' × 기본세율 = ' + won(r.convertedTax) +
+        '<small>환산산출세액 × ' + r.serviceYears + '년 ÷ 12 = ' + won(r.incomeTax) + '</small>';
+    }
+    setText('sevS5', won(r.incomeTax) + ' + ' + won(r.localTax) + ' = ' + won(r.totalTax));
+    setText('sevS6', won(r.taxFreeSeverance));
+
+    /* IRP 연금수령 비교 */
+    var p = r.irpPicked;
+    setText('sevNowBig', won(r.totalTax));
+    setText('sevNowSub', '퇴직소득세 100% · 세후 ' + won(r.afterTax));
+    setText('sevIrpBig', won(p.tax));
+    setText('sevIrpSub', p.label + ' · 퇴직소득세의 ' + Math.round(p.payRate * 100) + '%만 부과 · 세후 ' + won(p.afterTax));
+    setText('sevIrpSaved', won(p.saved));
+    var boxNow = el('sevBoxNow');
+    var boxIrp = el('sevBoxIrp');
+    if (boxNow) { boxNow.classList.toggle('is-best', p.saved <= 0); }
+    if (boxIrp) { boxIrp.classList.toggle('is-best', p.saved > 0); }
+
+    var cmp;
+    if (r.severance <= 0) {
+      cmp = '퇴직 전 3개월 임금총액과 재직일수를 입력하면 퇴직금과 퇴직소득세를 계산합니다.';
+    } else if (r.totalTax <= 0) {
+      cmp = '이 퇴직금은 근속연수공제·환산급여공제 안에 들어 퇴직소득세가 0원입니다. IRP로 옮겨도 추가 절세 효과는 없습니다.';
+    } else if (p.saved > 0) {
+      cmp = '퇴직금을 IRP로 받아 연금으로 분할 수령하면 퇴직소득세가 과세이연되고, ' + p.label + '에는 퇴직소득세의 ' +
+        Math.round(p.payRate * 100) + '%만 부과되어 일시금보다 ' + won(p.saved) + '(' + Math.round(p.cutRate * 100) + '%) 아낍니다.';
+    } else {
+      cmp = '이 경우 연금수령의 절세액이 없습니다.';
+    }
+    setText('sevCompareSummary', cmp);
+
+    /* 동적 안내 */
+    var note;
+    if (r.severance <= 0) {
+      note = '퇴직 전 3개월 임금 총액과 재직일수를 입력하면 법정 퇴직금과 예상 퇴직소득세를 계산합니다.';
+    } else if (!r.eligible) {
+      note = '계속근로기간이 1년 미만(또는 4주 평균 주 소정근로시간 15시간 미만)이면 법정 퇴직금 지급 대상이 아닙니다. 참고용으로 계산만 표시합니다.';
+    } else if (r.totalTax <= 0) {
+      note = '퇴직금 ' + won(r.severance) + '은 근속연수공제 ' + won(r.serviceDeduction) + '과 환산급여공제 안에 들어 퇴직소득세가 0원입니다. 세금이 0원이 되는 퇴직금 한도는 약 ' + won(r.taxFreeSeverance) + '입니다.';
+    } else {
+      note = '퇴직소득세는 퇴직금을 근속연수로 나눠 한 해 치(환산급여)로 바꾼 뒤 기본세율을 적용하고 다시 근속연수만큼 되돌리는 방식이라, 같은 금액이라도 오래 근무할수록 세금이 크게 줄어듭니다.';
+      if (r.basis === 'ordinary') {
+        note += ' 이 경우 1일 통상임금(' + won(r.ordinaryDaily) + ')이 1일 평균임금(' + won(r.avgDaily) + ')보다 커서 통상임금을 평균임금으로 보고 계산했습니다(근로기준법 §2②).';
+      }
+      note += ' IRP·연금계좌로 옮겨 만 55세 이후 연금수령 요건(연금수령 한도 이내)을 갖춰 받으면 퇴직소득세가 인출 시점까지 과세이연되고, 실제 수령연차 1~10년차 70%, 11~20년차 60%, 21년차~ 50%만 부과됩니다(2026.1.1 연금수령분부터).';
+    }
+    setText('sevNote', note);
+  }
+
+  function initSeverance() {
+    var form = el('sevForm');
+    if (!form) { return; }
+    form.addEventListener('input', renderSeverance);
+    form.addEventListener('change', renderSeverance);
+    var reset = el('sevReset');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        ['sevWages3m', 'sevDays3m', 'sevServiceDays', 'sevOrdinary'].forEach(function (id) {
+          if (el(id)) { el(id).value = ''; }
+        });
+        renderSeverance();
+      });
+    }
+    renderSeverance();
+  }
+
+  /* =========================================================
+   * 계산기 05 · 실업급여(구직급여)
+   * ========================================================= */
+
+  function syncUnemploymentYearUI(year) {
+    var wrap = el('uneReformWrap');
+    if (!wrap) { return; }
+    var is2027 = year === 2027;
+    wrap.style.display = is2027 ? '' : 'none';
+    var chk = el('uneReform');
+    if (chk && !is2027) { chk.checked = false; }
+    setText('uneYearHint', is2027
+      ? '2027년 이직자: 최저임금 10,700원(고시 제2026-60호) → 8시간 하한 68,480원. 상한은 현행 시행령 68,100원(하한보다 낮아 하한 우선), 최저임금 연동 개정안(70,568원)은 2026.9.22 입법예고 후 공포 전입니다.'
+      : '2026년 이직자: 최저임금 10,320원 → 8시간 하한 66,048원, 상한 68,100원(기초일액 상한 113,500원 × 60%, 2026.1.1 이후 이직자).');
+  }
+
+  function renderUnemployment() {
+    var year = parseInt(el('uneYear').value, 10) || 2026;
+    syncUnemploymentYearUI(year);
+
+    var r = Core.calcUnemployment({
+      year: year,
+      monthlyWage: readWon('uneWage'),
+      dailyHours: parseInt(el('uneHours').value, 10) || 8,
+      age: el('uneAge').value,
+      disabled: el('uneDisabled').checked,
+      insuredYears: el('uneInsured').value,
+      applyReform2027: el('uneReform') ? el('uneReform').checked : false
+    });
+
+    setText('uneDaily', fmt(r.dailyBenefit));
+    var appliedText = r.applied === 'floor'
+      ? '하한액 적용 — 60% 환산액 ' + won(r.sixty) + '이 더 낮습니다'
+      : (r.applied === 'cap' ? '상한액 적용 — 기초일액 상한 ' + won(r.baseCap) + ' 기준' : '기초일액의 60% 적용');
+    setText('uneDailySub', '1일 구직급여액 · ' + appliedText);
+
+    setText('uneDays', r.days + '일');
+    setText('uneTotal', won(r.total));
+
+    /* 타일 */
+    setText('uneBase', won(r.baseDaily));
+    setText('uneBaseSub', '월 평균임금 ÷ 30 · 상한 ' + won(r.baseCap));
+    setText('uneSixty', won(r.sixty));
+    setText('uneSixtySub', '기초일액 ' + won(r.cappedBase) + ' × 60%');
+    setText('uneFloor', won(r.floorDaily));
+    setText('uneFloorSub', '최저임금 ' + fmt(r.minWage) + '원 × ' + r.hours + '시간 × 80%');
+    setText('uneCap', won(r.capDaily));
+    setText('uneCapSub', r.year === 2027
+      ? (r.applyReform ? '2027 개정안 — 최저임금 × 8h × 1.374 × 60%' : '2027 현행 시행령 — 113,500원 × 60%')
+      : '기초일액 상한 113,500원 × 60%');
+
+    /* 상한 대비 비율 미터 */
+    var pct = r.capDaily > 0 ? (r.dailyBenefit / r.capDaily) * 100 : 0;
+    setMeter('uneMeterFill', 'uneMeterText', pct, r.applied === 'cap' ? 'full' : '');
+    setText('uneMeterLabel', '1일 구직급여액 ÷ 상한액 (' + won(r.capDaily) + ')');
+
+    /* 요약 */
+    setText('uneS1', won(r.baseDaily) + ' (월 평균임금 ÷ 30)');
+    setText('uneS2', won(r.sixty));
+    setText('uneS3', won(r.floorDaily) + ' (최저임금 ' + fmt(r.minWage) + '원 × ' + r.hours + 'h × 80%)');
+    setText('uneS4', won(r.capDaily) + (r.year === 2027 && !r.applyReform ? ' (현행) · ' + won(70568) + ' (개정안)' : ''));
+    setText('uneS5', r.days + '일 — ' + (r.senior ? '만 50세 이상·장애인' : '만 50세 미만') + ' · 피보험기간 ' + r.tierLabel);
+    setText('uneS6', won(r.dailyBenefit) + ' × ' + r.days + '일 = ' + won(r.total));
+    setText('uneMonth', won(r.monthly));
+    setText('unePeriod', '약 ' + (r.days / 30).toFixed(1) + '개월 (30일 기준)');
+
+    /* 동적 안내 */
+    var note;
+    if (r.monthlyWage <= 0) {
+      note = '퇴직 전 3개월 월 평균임금을 입력하면 1일 구직급여액과 총 예상 수령액을 계산합니다.';
+    } else if (r.applied === 'floor') {
+      note = '내 평균임금 기준 60% 환산액(' + won(r.sixty) + ')이 최저구직급여일액보다 낮아 하한액 ' + won(r.floorDaily) + '을 받습니다. ' + r.days + '일 기준 총 ' + won(r.total) + '입니다.';
+    } else if (r.applied === 'cap') {
+      note = '평균임금이 높아 상한액 ' + won(r.capDaily) + '이 적용됩니다. 상한은 이직일이 속한 해의 시행령에 따라 달라집니다.';
+    } else {
+      note = '기초일액 ' + won(r.baseDaily) + '의 60%인 ' + won(r.dailyBenefit) + '이 1일 구직급여액입니다. 하한 ' + won(r.floorDaily) + '~상한 ' + won(r.capDaily) + ' 사이에서 결정됩니다.';
+    }
+    note += ' 수급자격 인정 후 7일의 대기기간이 있고 구직급여는 실업인정(보통 4주) 단위로 지급됩니다. 소정급여일수는 이직 당시 만 나이와 고용보험 피보험기간(피보험단위기간 180일 이상)으로 정해집니다.';
+    if (r.year === 2027 && !r.applyReform) {
+      note += ' 2027년은 현행 시행령상 상한 68,100원이 하한 68,480원보다 낮아, 고용보험법 §46②에 따라 하한액이 우선 적용됩니다. 최저임금 연동 개정안(상한 70,568원)이 공포되면 상한이 하한보다 높아집니다.';
+    }
+    if (r.year === 2027 && r.applyReform) {
+      note += ' 2027년 상한 70,568원은 2026.9.22 입법예고된 고용보험법 시행령 개정안(최저임금 × 8시간 × 1.374 × 60%) 기준입니다. 공포 전이므로 확정 금액은 고용24에서 확인하세요.';
+    }
+    if (r.year === 2027) {
+      note += ' 실업급여 주 6일 지급(총액·총일수 유지) 법안은 국회 심사 중(2026.12 기준 본회의 표결 전)으로, 현재는 주 7일 기준입니다.';
+    }
+    setText('uneNote', note);
+  }
+
+  function initUnemployment() {
+    var form = el('uneForm');
+    if (!form) { return; }
+    form.addEventListener('input', renderUnemployment);
+    form.addEventListener('change', renderUnemployment);
+    var reset = el('uneReset');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        if (el('uneWage')) { el('uneWage').value = ''; }
+        if (el('uneHours')) { el('uneHours').value = '8'; }
+        if (el('uneAge')) { el('uneAge').value = 'under50'; }
+        if (el('uneDisabled')) { el('uneDisabled').checked = false; }
+        if (el('uneInsured')) { el('uneInsured').value = '3to5'; }
+        if (el('uneReform')) { el('uneReform').checked = false; }
+        renderUnemployment();
+      });
+    }
+    renderUnemployment();
+  }
+
+  /* =========================================================
+   * 계산기 06 · 건강보험 피부양자 · 지역가입자 · 임의계속가입
+   * ========================================================= */
+
+  function renderHealth() {
+    var r = Core.calcHealth({
+      year: parseInt(el('hiYear').value, 10) || 2026,
+      annualIncome: readWon('hiIncome'),
+      incomeKind: el('hiIncomeKind').value,
+      propertyBase: readWon('hiProperty'),
+      businessRegistered: el('hiBusiness').checked,
+      monthlyPay: readWon('hiMonthlyPay')
+    });
+
+    /* 피부양자 판정 */
+    var depEl = el('hiDependent');
+    depEl.classList.remove('is-good', 'is-bad');
+    if (r.dependent) {
+      depEl.textContent = '피부양자 가능';
+      depEl.classList.add('is-good');
+      setText('hiDependentSub', '소득·재산 요건을 모두 충족합니다 — 직장가입자인 가족의 피부양자로 등재되어 보험료를 내지 않습니다(부양요건·기혼자는 부부 모두 요건 충족 필요).');
+    } else {
+      depEl.textContent = '피부양자 탈락';
+      depEl.classList.add('is-bad');
+      var why = [];
+      for (var i = 0; i < r.reasons.length; i++) {
+        var code = r.reasons[i];
+        if (code === 'business') { why.push('사업자등록(사업소득) 있음'); }
+        if (code === 'income') { why.push('합산 연소득 ' + won(r.income) + ' > 2,000만원'); }
+        if (code === 'property') { why.push('재산세 과세표준 ' + won(r.propertyBase) + ' > 9억원'); }
+        if (code === 'propertyIncome') { why.push('재산세 과세표준 5.4억 초과 + 연소득 ' + won(r.income) + ' > 1,000만원'); }
+      }
+      setText('hiDependentSub', '탈락 사유: ' + why.join(' / ') + ' → 지역가입자로 전환되어 보험료를 냅니다.');
+    }
+    setText('hiYearHint', r.year === 2027
+      ? '2027년: 건강보험료율 7.19% 동결 · 장기요양보험료율 0.9994%(건보료 대비 13.90%) · 재산 점수당 211.5원(동결).'
+      : '2026년: 건강보험료율 7.19%(본인 3.595%) · 장기요양보험료율 0.9448%(건보료 대비 13.14%) · 재산 점수당 211.5원.');
+
+    /* 월 보험료 비교 */
+    setText('hiRegionMonthly', won(r.regionMonthly));
+    setText('hiVoluntaryMonthly', won(r.voluntaryMonthly));
+
+    /* 3년 비교 박스 */
+    setText('hiRegion36', won(r.regionTotal36));
+    setText('hiRegion36Sub', '월 ' + won(r.regionMonthly) + ' × 36개월');
+    setText('hiVoluntary36', won(r.voluntaryTotal36));
+    setText('hiVoluntary36Sub', '월 ' + won(r.voluntaryMonthly) + ' × 36개월');
+    var boxR = el('hiBoxRegion');
+    var boxV = el('hiBoxVoluntary');
+    if (boxR) { boxR.classList.toggle('is-best', r.better === 'region'); }
+    if (boxV) { boxV.classList.toggle('is-best', r.better === 'voluntary'); }
+
+    var cmp;
+    if (r.monthlyPay <= 0 && r.regionMonthly <= 0) {
+      cmp = '합산 연소득·재산세 과세표준·퇴직 전 월 보수를 입력하면 지역가입자 보험료와 임의계속가입 보험료를 비교합니다.';
+    } else if (r.savingMonthly > 0) {
+      cmp = '임의계속가입이 유리합니다 — 지역가입자보다 월 ' + won(r.savingMonthly) + ', 36개월 동안 ' + won(r.saving3y) + ' 적습니다(지역보험료가 그대로 이어진다고 가정).';
+    } else if (r.savingMonthly < 0) {
+      cmp = '지역가입자가 유리합니다 — 임의계속가입보다 월 ' + won(-r.savingMonthly) + ' 적습니다(' + won(r.regionMonthly) + ' vs ' + won(r.voluntaryMonthly) + ').';
+    } else {
+      cmp = '두 보험료가 같습니다.';
+    }
+    setText('hiCompareSummary', cmp);
+
+    /* 타일 */
+    setText('hiIncomeP', won(r.incomePremium));
+    setText('hiIncomePSub', '소득월액 ' + won(r.incomeMonthly) + ' × ' + (r.rate * 100).toFixed(2) + '%' + (r.incomeKind === 'earned' ? ' (근로·연금 50% 평가)' : ' (사업·기타 100%)'));
+    setText('hiPropertyP', won(r.propertyPremium));
+    setText('hiPropertyPSub', r.propertyPoints > 0
+      ? (r.propertyGrade + '등급 ' + r.propertyPoints + '점 × ' + r.pointValue + '원 · 과표−1억 ' + won(r.propertyDeducted))
+      : '재산 과세표준 1억원 이하 — 점수 0');
+    setText('hiHealthP', won(r.healthPremium));
+    setText('hiHealthPSub', '소득보험료 + 재산보험료 (하한 20,160원~상한 적용)');
+    setText('hiLtcP', won(r.ltcPremium));
+    setText('hiLtcPSub', '건강보험료 × ' + (r.ltcOnHealth * 100).toFixed(2) + '% (' + r.year + '년)');
+
+    /* 비율 미터: 임의계속 / 지역 */
+    var ratioPct = r.regionMonthly > 0 ? (r.voluntaryMonthly / r.regionMonthly) * 100 : 0;
+    setMeter('hiMeterFill', 'hiMeterText', ratioPct, ratioPct <= 100 ? 'full' : 'warn');
+    setText('hiMeterLabel', '임의계속가입 보험료 ÷ 지역가입자 보험료');
+
+    /* 요약 */
+    setText('hiS1', '건강보험료율 ' + (r.rate * 100).toFixed(2) + '% (본인 3.595%) · 장기요양 ' + (r.ltcRate * 100).toFixed(4) + '%');
+    setText('hiS2', won(r.incomePremium));
+    setText('hiS3', won(r.propertyPremium));
+    setText('hiS4', won(r.healthPremium));
+    setText('hiS5', won(r.ltcPremium));
+    setText('hiS6', won(r.regionMonthly) + ' (건강보험료 + 장기요양보험료)');
+    setText('hiS7', won(r.voluntaryMonthly) + ' = ' + won(r.voluntaryHealth) + ' + ' + won(r.voluntaryLtc));
+
+    /* 안내 */
+    var note;
+    if (r.dependent) {
+      note = '현재 입력한 소득·재산 기준으로는 피부양자 요건을 충족합니다. 다만 직장가입자와의 부양요건(배우자·직계존비속 등)을 갖춰야 하고, 기혼자는 부부 모두 소득·재산 요건을 충족해야 합니다. 자격이 변동되면 자격 변동일부터 90일 이내 신고하세요.';
+    } else {
+      note = '피부양자에서 탈락하면 지역가입자로 전환됩니다. 지역가입자 보험료는 세대 단위로 세대원의 소득·재산을 합산해 고지되므로, 같은 세대에 소득·재산이 있는 가족이 있으면 실제 금액은 더 커질 수 있습니다.';
+    }
+    note += ' 임의계속가입은 퇴직 전 18개월 동안 직장가입자 자격이 통산 1년 이상인 사람이 최초 지역보험료 납부기한부터 2개월 이내에 신청할 수 있고, 퇴직한 다음 날부터 최장 36개월까지 최근 12개월 평균 보수월액 × 보험료율 × 50%(경감) + 장기요양보험료를 냅니다.';
+    if (r.incomeKind === 'earned') {
+      note += ' 근로·연금소득은 지역가입자 소득보험료 산정 시 50%만 반영됩니다.';
+    }
+    if (r.year === 2027) {
+      note += ' 2027년 보험료 하한·상한(20,160원·4,591,740원)은 2026년 고시 금액을 준용해 계산했습니다 — 2027년 고시로 확인하세요.';
+    }
+    setText('hiNote', note);
+  }
+
+  function initHealth() {
+    var form = el('hiForm');
+    if (!form) { return; }
+    form.addEventListener('input', renderHealth);
+    form.addEventListener('change', renderHealth);
+    var reset = el('hiReset');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        ['hiIncome', 'hiProperty', 'hiMonthlyPay'].forEach(function (id) {
+          if (el(id)) { el(id).value = ''; }
+        });
+        if (el('hiIncomeKind')) { el('hiIncomeKind').value = 'business'; }
+        if (el('hiBusiness')) { el('hiBusiness').checked = false; }
+        renderHealth();
+      });
+    }
+    renderHealth();
+  }
+
   /* ---------- 시작 ---------- */
 
   function init() {
@@ -863,6 +1213,9 @@
     initOverseas();
     initCard();
     initFamily();
+    initSeverance();
+    initUnemployment();
+    initHealth();
   }
 
   if (document.readyState === 'loading') {
