@@ -1,4 +1,35 @@
+# 계산허브 CalcHub — robots.txt
+# 무료 세금·연말정산·육아·퇴직·실업급여·건강보험 계산기 6종 (2026~2027)
+# 모든 일반 검색엔진과 주요 AI 검색·학습 크롤러에 공개합니다.
+
 User-agent: *
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Yeti
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: PerplexityBot
 Allow: /
 
 Sitemap: https://secretpjh.github.io/calc-hub/sitemap.xml
