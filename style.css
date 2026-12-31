@@ -852,3 +852,31 @@ table.schedule td small { color: var(--muted); font-weight: 500; }
   body { background: #fff; }
   .card, .note-card { box-shadow: none; }
 }
+
+/* ---------- 함께 쓰면 좋은 도구 (크로스셀) ---------- */
+
+.more-tools { margin-top: 44px; }
+.more-tools-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 22px 24px;
+  background: var(--surface);
+  border: 1px solid var(--brand-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.more-tools-body { flex: 1 1 420px; min-width: 0; }
+.more-tools-body h2 { font-size: clamp(1.15rem, 2.6vw, 1.45rem); font-weight: 800; margin: 8px 0 8px; }
+.more-tools-body p { font-size: 0.9rem; color: var(--ink-2); line-height: 1.6; }
+.more-tools-body .more-tools-sub { margin-top: 6px; font-size: 0.84rem; color: var(--muted); }
+.more-tools-body .more-tools-sub strong { color: var(--ink-2); }
+.more-tools-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.more-tools-actions .btn:hover { text-decoration: none; }
+@media (max-width: 640px) {
+  .more-tools-card { padding: 18px 16px; }
+  .more-tools-actions { width: 100%; }
+  .more-tools-actions .btn { flex: 1 1 100%; }
+}

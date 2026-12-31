@@ -4,7 +4,7 @@
 
 - 사이트: https://secretpjh.github.io/calc-hub/
 - 사이트맵: https://secretpjh.github.io/calc-hub/sitemap.xml
-- 마지막 업데이트: 2026-12-27
+- 마지막 업데이트: 2026-12-31
 - 언어: 한국어 (ko)
 - 이용 방법: 각 계산기는 URL 해시 앵커(`#...`)로 바로 열 수 있습니다. FAQ 17문항은 https://secretpjh.github.io/calc-hub/#faq 에 있습니다.
 - 면책: 참고용 시뮬레이션이며 실제 세액·지급액은 국세청·고용24 등 공식 기준과 다를 수 있습니다.
@@ -50,3 +50,4 @@
 - [자주 묻는 질문 17문항](https://secretpjh.github.io/calc-hub/#faq)
 - [사이트맵](https://secretpjh.github.io/calc-hub/sitemap.xml)
 - [운영 허브](https://secretpjh.github.io/)
+- 함께 쓰면 좋은 도구 — [큰돈 이동 리허설](https://secretpjh.github.io/wealth-rehearsal/): 1주택 갈아타기·가족 증여/차용·해외주식 절세를 세무사 상담 전에 3분 만에 1단계 판정하는 무료 체험 도구. 정식 버전(단독 실행 계산기 4탭 + 사용 가이드·세무사 질문지 PDF)은 크몽 #987632에서 19,000원에 판매 중.
